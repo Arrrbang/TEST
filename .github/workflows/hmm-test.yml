@@ -8,23 +8,51 @@ permissions: {}
 jobs:
   check-hmm:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 10
 
     steps:
-      - name: Check GitHub Actions
-        run: echo "GitHub Actions test passed"
-
-      - name: Check HMM schedule page
+      - name: Install Playwright and Chromium
         run: |
-          curl --http1.1 --fail --silent --show-error --location \
-            --max-time 45 \
-            --output hmm-schedule.html \
-            --write-out 'HTTP %{http_code}\n' \
-            'https://www.hmm21.com/e-service/general/schedule/ScheduleMain/PointToPoint.do'
+          npm install --no-save playwright
+          npx playwright install chromium --with-deps
 
-          grep -qi 'Point to Point' hmm-schedule.html || {
-            echo "HMM 응답에서 Point to Point 메뉴를 찾지 못했습니다."
-            exit 1
+      - name: Open HMM Point to Point in Chromium
+        run: |
+          node <<'JS'
+          const { chromium } = require('playwright');
+
+          async function main() {
+            const browser = await chromium.launch({ headless: true });
+
+            try {
+              const page = await browser.newPage();
+              const response = await page.goto(
+                'https://www.hmm21.com/e-service/general/schedule/ScheduleMain/PointToPoint.do',
+                { waitUntil: 'domcontentloaded', timeout: 45_000 }
+              );
+
+              console.log('HTTP', response?.status());
+              console.log('Final URL', page.url());
+
+              if (!response?.ok()) {
+                throw new Error('HMM page did not return a successful HTTP response');
+              }
+
+              const fields = page.getByPlaceholder(
+                'Input a location (at least 2 characters)',
+                { exact: true }
+              );
+              await fields.nth(0).waitFor({ state: 'visible', timeout: 15_000 });
+              await fields.nth(1).waitFor({ state: 'visible', timeout: 15_000 });
+
+              console.log('HMM port inputs loaded successfully');
+            } finally {
+              await browser.close();
+            }
           }
 
-          echo "HMM schedule page test passed"
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          JS
